@@ -1,0 +1,20 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+name: rag_indexing_step
+display_name: Telecom RAG Indexing
+type: command
+description: Processes dataset, creates embeddings, and builds the FAISS index.
+
+inputs:
+  corpus_url:
+    type: uri_folder # The input data source
+  
+outputs:
+  faiss_index:
+    type: uri_folder
+    
+code: ./src # Directory containing rag_indexing.py
+environment: azureml:rag-env:latest # Custom environment with python, langchain, sentence_transformers
+
+command: >
+  python rag_indexing.py 
+  --output_path ${{outputs.faiss_index}}

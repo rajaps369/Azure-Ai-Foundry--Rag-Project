@@ -1,0 +1,74 @@
+# Trigger the pipeline on main branch commits
+trigger:
+- main
+
+variables:
+  # Variables defined in Azure DevOps variable groups
+  - group: AzureML-Credentials
+  - name: AKS_CLUSTER_NAME
+    value: 'aks-rag-inference'
+
+stages:
+- stage: CI_Model_Build
+  displayName: Continuous Integration & Indexing
+  jobs:
+  - job: Indexing
+    displayName: Run RAG Indexing Pipeline
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - script: |
+        # 1. Authenticate to Azure CLI
+        az login --service-principal -u $(AZURE_SP_ID) -p $(AZURE_SP_PASSWORD) --tenant $(AZURE_TENANT_ID)
+        # 2. Submit the Python script from Phase 3 to trigger the Azure ML Pipeline
+        python submit_pipeline.py
+      displayName: 'Trigger Azure ML Indexing Pipeline'
+      
+    - task: Docker@2
+      displayName: Build and Push Docker Image
+      inputs:
+        containerRegistry: 'Azure ACR Connection'
+        repository: 'telecom-rag-service'
+        command: 'buildAndPush'
+        tags: |
+          $(Build.BuildId)
+          latest
+
+- stage: CD_Deployment
+  displayName: Continuous Deployment (Blue/Green)
+  dependsOn: CI_Model_Build
+  condition: succeeded()
+  jobs:
+  - deployment: Deploy_to_AKS
+    displayName: Deploy New Service Version
+    environment: 'Production' # Link to environment in Azure DevOps
+    strategy:
+      # Blue/Green Deployment Strategy using Kubernetes manifests
+      runOnce:
+        deploy:
+          steps:
+          - task: Kubernetes@1
+            displayName: Deploy Green (New) Service
+            inputs:
+              connectionType: 'Azure Resource Manager'
+              azureSubscriptionEndpoint: '$(AZURE_SUBSCRIPTION_ENDPOINT)'
+              azureResourceGroup: '$(AZURE_RG)'
+              kubernetesCluster: '$(AKS_CLUSTER_NAME)'
+              command: 'apply'
+              arguments: '-f k8s/green-deployment.yaml' # Deploy the new container (Green)
+              
+          - task: Kubernetes@1
+            displayName: Run Smoke Tests (Shadow Deployment Check)
+            # Run simple queries against the new 'green' service endpoint
+            # ...
+            
+          - task: Kubernetes@1
+            displayName: Switch Traffic (Rollout)
+            # Update the Kubernetes Service (Load Balancer/Ingress) to point to the 'green' deployment
+            inputs:
+              # ... command to apply the service update
+              
+          - task: Kubernetes@1
+            displayName: Delete Blue (Old) Service
+            # Remove the old deployment after successful switch and full monitoring period
+            # ...
